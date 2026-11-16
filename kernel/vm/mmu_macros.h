@@ -18,8 +18,8 @@
   ((((uint64)(x)) & PAGE_MASK) == 0)  // True if aligned, False if not
 
 // False while the MMU is off, when every pointer is a physical address; true
-// once mmu_enable() has turned the MMU on, and the kernel reaches
-// physical memory through the high map.
+// once mmu_boot_enable (vm/mmu_boot.S) has turned the MMU on, and the kernel
+// reaches physical memory through the high map.
 extern bool mmu_active;
 
 // Converts a physical address into a pointer that the kernel can use: the

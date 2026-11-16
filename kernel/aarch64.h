@@ -115,6 +115,24 @@
 // To mask off bits other than the imm16 bits (16 bits)
 #define ESR_EL1_IMM_MASK 0xffff  // 1111 1111 1111 1111
 
+// Page faults: the MMU reports a failed translation or a permission
+// violation as an instruction abort (on a fetch) or a data abort
+// (on a load or store), with these exception classes:
+#define ESR_EL1_EC_IABT_LOWER 0x20  // instruction abort from EL0
+#define ESR_EL1_EC_IABT_SAME 0x21   // instruction abort from EL1
+#define ESR_EL1_EC_DABT_LOWER 0x24  // data abort from EL0
+#define ESR_EL1_EC_DABT_SAME 0x25   // data abort from EL1
+// For aborts, ISS bits 5-0 hold the fault status code (FSC). Bits 5-2 say
+// what kind of fault it was, and bits 1-0 at which ARM table level (0-3):
+#define ESR_EL1_FSC_MASK 0x3F
+#define ESR_EL1_FSC_TYPE(fsc) ((fsc) & 0x3C)
+#define ESR_EL1_FSC_LEVEL(fsc) ((fsc) & 0x3)
+#define ESR_EL1_FSC_TRANSLATION 0x04  // no valid descriptor at that level
+#define ESR_EL1_FSC_ACCESS_FLAG 0x08  // descriptor has AF = 0
+#define ESR_EL1_FSC_PERMISSION 0x0C   // access not allowed by AP or XN bits
+// For data aborts, ISS bit 6 (WnR) is 1 if the access was a write.
+#define ESR_EL1_ISS_WNR (1 << 6)
+
 // SCR_EL3: hand EL2 a non-secure, AArch64 world
 #define SCR_RESERVED (0b11 << 4)  // Bits 4-5: reserved (RES1)
 #define SCR_RW (0b1 << 10)        // bit 10: EL2 is AArch64

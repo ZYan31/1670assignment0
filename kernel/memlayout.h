@@ -26,6 +26,7 @@
 // peripheral). They are mapped starting at 0x4000'0000, right above the SoC
 // peripherals, and are documented separately from them -- see Appendix B.
 #define ARM_LOCAL_PERIPHERALS_BASE 0x40000000
+#define ARM_LOCAL_PERIPHERALS_LIMIT 0x4003FFFF  // 256 KiB
 
 // Project 4 adds one new region: a kernel stack for every process (Quest 1,
 // Part B). Pick a place for NPROC of them that collides with nothing else,
@@ -34,16 +35,19 @@
 // #define KSTACK_SIZE YOUR_CHOSEN_VALUE   // 16 KiB is plenty
 // #define KSTACKS_BASE YOUR_CHOSEN_VALUE  // keep every stack top 16-byte aligned
 
-// The virtual address where the kernel's "high map" starts once mmu_init
-// has turned on the MMU. Physical address pa appears in the high map at
-// virtual address KERNEL_VIRTUAL_BASE + pa.
+// The virtual address where the kernel's "high map" starts. Physical address
+// pa appears in the high map at virtual address KERNEL_VIRTUAL_BASE + pa.
+// With VM_ENABLED = 1 in the Makefile, the kernel is linked at its high-map
+// addresses (see linker-vm.ld, which has its own copy of this number), and
+// vm/mmu_boot.S turns on the MMU before kernel_main runs.
 //
 // 0x8000'0000'0000 has only bit 47 set: it is the middle of the 48-bit range
 // that TTBR0_EL1 translates (index 256 in the top-level page table). This
 // leaves room in the high map for all of physical memory, well away from the
 // low virtual addresses that processes use.
 //
-// Keep this a plain number (no ULL suffix): boot.S includes this file.
+// Keep this a plain number (no ULL suffix): boot.S and vm/mmu_boot.S include
+// this file.
 #define KERNEL_VIRTUAL_BASE 0x800000000000
 #define KERNEL_PHYS_TO_VIRT(x) (((uint64)(x)) + KERNEL_VIRTUAL_BASE)
 #define KERNEL_VIRT_TO_PHYS(x) (((uint64)(x)) - KERNEL_VIRTUAL_BASE)
@@ -55,6 +59,15 @@
 //
 // #define KALLOC_BASE YOUR_CHOSEN_VALUE   // e.g., 0x10000000 (256 MiB)
 // #define KALLOC_LIMIT YOUR_CHOSEN_VALUE  // e.g., 0x18000000 (384 MiB)
+
+// Project 5: the layout of every process's address space, and a
+// region of physical memory with a canvas for each process table entry.
+#define USER_MIN_VA 0x10000  // VA where user/procs.ld starts every program
+// #define USER_CANVAS_BASE YOUR_CHOSEN_VALUE
+// #define USER_STACK_TOP YOUR_CHOSEN_VALUE
+// #define USER_STACK_SIZE YOUR_CHOSEN_VALUE
+// #define CANVASES_BASE YOUR_CHOSEN_VALUE
+// #define CANVAS_SIZE YOUR_CHOSEN_VALUE
 
 // Trampoline to user-reachable functions (like yield or printf).
 // This is essentially an array of function pointers at a known location, so
