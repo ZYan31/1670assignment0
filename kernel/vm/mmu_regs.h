@@ -5,7 +5,7 @@
 #include "types.h"
 #include "vm/mmu_macros.h"
 
-// Every page table holds this many 64-bit descriptors.
+// Every page table holds this many 64-bit descriptors. // 512
 #define TABLE_ENTRIES (PAGE_SIZE / sizeof(uint64))
 
 // Descriptor bits. Appendix A of the handout describes them in detail.

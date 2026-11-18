@@ -18,6 +18,7 @@
 #include "aarch64.h"
 #include "drivers/fb.h"
 #include "syscall.h"
+#include "vm/mmu_test.h"
 
 typedef void (*vprintf_fn)(const char*, va_list);
 //making a printf_fn that is the right space/size for the pointer.
@@ -55,7 +56,8 @@ void kernel_main(void) {
     // }
     asm volatile("msr CNTKCTL_EL1, %0" :: "r"((uint64)CNTKCTL_VALUE));
     //NORMAL kernel
-    init(); 
+    mmu_run_tests();  // Quest 2: page-table tests, before the first process starts
+    init();
     timer_init(scheduler);
     print_process_table();
     syscall_init();

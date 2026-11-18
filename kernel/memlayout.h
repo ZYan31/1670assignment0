@@ -70,6 +70,8 @@
 // kernel publishes no function pointers (F_*) or struct (FB_INFO_BASE) for user
 // programs to find at a fixed address.
 #define PROC_START 0x00100000
+#define KALLOC_BASE 0x10000000
+#define KALLOC_LIMIT 0x18000000
 // Project 3 adds several more of these: a way for a process to read a
 // character, to find its canvas, and so on. Add them here as you
 // go, following the same pattern (successive pointer-sized slots at
