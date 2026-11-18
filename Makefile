@@ -59,6 +59,19 @@ else
     $(error Invalid DEBUG_LVL value: $(DEBUG_LVL). Must be 0, 1 or 2)
 endif
 
+# Virtual memory. With VM_ENABLED = 0, the kernel is linked at the physical
+# address where it is loaded (kernel/linker.ld). With VM_ENABLED = 1, it is
+# linked at high virtual addresses (kernel/linker-vm.ld), which only work once
+# boot.S has turned on the MMU.
+VM_ENABLED = 0
+ifeq ($(VM_ENABLED),0)
+    KLINKERSCRIPT = kernel/linker.ld
+else ifeq ($(VM_ENABLED),1)
+    KLINKERSCRIPT = kernel/linker-vm.ld
+else
+    $(error Invalid VM_ENABLED value: $(VM_ENABLED). Must be 0 or 1)
+endif
+
 
 ASMFLAGS = -g
 
@@ -67,12 +80,13 @@ ASMFLAGS = -g
 # since the kernel code is run directly at boot, rather than via an ELF loader
 KCFLAGS = -fno-pie
 
-# The compiler and flags this build uses, recorded in $(BUILDSTAMP). Every
-# compile rule depends on that file, and the rule for it (below) rewrites it
-# only when these change, so switching flags -- e.g., `make qemu DEBUG_LVL=1`
-# after a plain `make` -- rebuilds everything, and nothing else does.
+# The compiler, flags, and kernel linker script this build uses, recorded in
+# $(BUILDSTAMP). Every compile rule depends on that file, and the rule for it
+# (below) rewrites it only when these change, so switching flags -- e.g.,
+# `make qemu DEBUG_LVL=1` after a plain `make`, or a new value of VM_ENABLED
+# -- rebuilds everything, and nothing else does.
 BUILDSTAMP := .buildflags
-BUILDFLAGS := $(GCC) $(CFLAGS) $(KCFLAGS) $(ASMFLAGS) $(TOOL_LDFLAGS)
+BUILDFLAGS := $(GCC) $(CFLAGS) $(KCFLAGS) $(ASMFLAGS) $(TOOL_LDFLAGS) $(KLINKERSCRIPT)
 
 
 K = kernel
@@ -172,8 +186,8 @@ $(K)/userprogs.c: $(K)/userprogs.h ;
 # Make sure userprogs.h exists before compiling any kernel objects
 $(KOBJS): | $(K)/userprogs.h
 
-kernel8.img: $(KOBJS) $(UOBJS)
-	$(LD) -T kernel/linker.ld -o $(K)/kernel8.elf $(KOBJS) $(UOBJS)
+kernel8.img: $(KOBJS) $(UOBJS) $(KLINKERSCRIPT)
+	$(LD) -T $(KLINKERSCRIPT) -o $(K)/kernel8.elf $(KOBJS) $(UOBJS)
 	$(OBJCOPY) $(K)/kernel8.elf -O binary kernel8.img
 
 
