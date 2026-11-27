@@ -27,6 +27,9 @@
 #define SCTLR_D_CACHE_DISABLED (0 << 2)  // bit 2: 0 = data cache disabled
 #define SCTLR_I_CACHE_DISABLED \
   (0 << 12)  // bit 12: 0 = instruction cache disabled
+// The bits that turn the caches ON, set in SCTLR_EL1 at the end of mmu_init().
+#define SCTLR_D_CACHE_ENABLED (1 << 2)   // bit 2 (C): data/unified cache on
+#define SCTLR_I_CACHE_ENABLED (1 << 12)  // bit 12 (I): instruction cache on
 #define SCTLR_EOE_LITTLE_ENDIAN \
   (0 << 24)  // bit 24: 0 = EL0 uses Little Endian byte order
 #define SCTLR_EE_LITTLE_ENDIAN \

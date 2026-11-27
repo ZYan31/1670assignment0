@@ -5,6 +5,7 @@
 #include "printf.h"
 #include "vm/mmu_switch.h"
 #include "drivers/fb.h"
+#include "aarch64.h"    // SCTLR_D_CACHE_ENABLED, SCTLR_I_CACHE_ENABLED
 
 pagetable_t kernel_pagetable;
 int mmu_map_kernel(pagetable_t pagetable){
@@ -51,4 +52,11 @@ void mmu_init(void){
     if (!kernel_pagetable) panic("mmu_init: out of memory for kernel_pagetable");
     if (mmu_map_kernel(kernel_pagetable) < 0) panic("mmu_init: mapping the kernel failed");
     mmu_switch_pagetable(mmu_ptr_to_pa(kernel_pagetable));
+
+    // Now that the kernel runs on kernel_pagetable, turn the caches on.
+    uint64 sctlr;
+    asm volatile("mrs %0, sctlr_el1" : "=r"(sctlr));
+    sctlr |= SCTLR_D_CACHE_ENABLED | SCTLR_I_CACHE_ENABLED;
+    asm volatile("msr sctlr_el1, %0" :: "r"(sctlr));
+    asm volatile("isb");   // later instructions run with the caches on
 }
