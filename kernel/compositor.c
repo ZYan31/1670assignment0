@@ -1,5 +1,13 @@
 #include "compositor.h"
 #include "console.h"   // foreground_pid: which window has the keyboard focus
+#include "debug.h"     // DEBUG()
+#include "printf.h"    // printf()
+
+#define COMPOSITOR_SAMPLE 300   // frames averaged before each timing report
+
+// The physical counter and its frequency (Hz), for sub-tick frame timing.
+static inline uint64 cntpct(void){ uint64 v; asm volatile("mrs %0, cntpct_el0" : "=r"(v)); return v; }
+static inline uint64 cntfrq(void){ uint64 v; asm volatile("mrs %0, cntfrq_el0" : "=r"(v)); return v; }
 
 #define BORDER_NORMAL 0xFFFFFFFFu   // white
 #define BORDER_FOCUS  0xFF00FF00u   // bright green: the focused window
@@ -31,6 +39,7 @@ static void draw_border(struct fb_info* fb, uint32 back, struct rect* w, uint32 
 
 void compositor_tick(){
     if (timer_ticks() % REFRESH_TICKS == 0) {
+        uint64 t_start = cntpct();
         struct fb_info* fb = fb_get();
         uint32 back = fb_backbuffer_y();   // the hidden half we draw this frame
 
@@ -88,6 +97,18 @@ void compositor_tick(){
         }
         if (border_owed > 0) border_owed--;   // one refresh redraws one half's borders
         virt_call();   // present the hidden half
+
+        // Time per frame: accumulate copy+present cost, report every few hundred frames.
+        static uint64 acc = 0;
+        static uint32 nframes = 0;
+        acc += cntpct() - t_start;
+        if (++nframes == COMPOSITOR_SAMPLE) {
+            uint64 us = acc * 1000000 / (cntfrq() * nframes);
+            DEBUG(printf("compositor: %lu us/frame (avg over %u)\r\n", us, nframes));
+            acc = 0;
+            nframes = 0;
+        }
+
         wakeup(fb_get());   // the frame is up: release everyone in wait_for_vsync()
     }
 }

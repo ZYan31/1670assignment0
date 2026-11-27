@@ -65,11 +65,11 @@
 // Project 5: the layout of every process's address space, and a
 // region of physical memory with a canvas for each process table entry.
 #define USER_MIN_VA 0x10000  // VA where user/procs.ld starts every program
-// #define USER_CANVAS_BASE YOUR_CHOSEN_VALUE
-// #define USER_STACK_TOP YOUR_CHOSEN_VALUE
-// #define USER_STACK_SIZE YOUR_CHOSEN_VALUE
-// #define CANVASES_BASE YOUR_CHOSEN_VALUE
-// #define CANVAS_SIZE YOUR_CHOSEN_VALUE
+#define USER_CANVAS_BASE 0x10000000            // user VA of this proc's own canvas (below MMIO)
+#define USER_STACK_TOP   KERNEL_VIRTUAL_BASE   // user stack grows down from the boundary
+#define USER_STACK_SIZE  0x20000               // 128 KiB
+#define CANVASES_BASE    0x00200000            // phys: where the process slots used to be
+#define CANVAS_SIZE      0x50000               // 320 KiB, page-aligned, > 300 KB max window
 
 // Trampoline to user-reachable functions (like yield or printf).
 // This is essentially an array of function pointers at a known location, so
@@ -82,7 +82,7 @@
 // Fixed-address trampolines removed -- every service is now a syscall, so the
 // kernel publishes no function pointers (F_*) or struct (FB_INFO_BASE) for user
 // programs to find at a fixed address.
-#define PROC_START 0x00100000
+#define PROC_START 0x00200000
 #define KALLOC_BASE 0x10000000
 #define KALLOC_LIMIT 0x18000000
 // Project 3 adds several more of these: a way for a process to read a

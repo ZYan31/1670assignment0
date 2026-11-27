@@ -52,6 +52,9 @@ el1_entry:
     adr x1, bss_end         // Save address of .bss end in x1
     sub x1, x1, x0          // Compute len of .bss segment by x1 - x0
     bl memzero              // Zero out the .bss segment of global variables
-    mov sp, INITIAL_KERNEL_STACK
-    bl kernel_main
+    bl mmu_boot_enable
+    ldr x0, =(INITIAL_KERNEL_STACK + KERNEL_VIRTUAL_BASE)
+    mov sp, x0
+    ldr x0, =kernel_main 
+    br x0
 

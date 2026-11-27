@@ -73,4 +73,17 @@ int pagetable_translate(pagetable_t l4, uint64 va, uint64* pa);
 //    address; and
 // 5. translate a virtual address into a physical address.
 
+// Copies n bytes from kernel memory at src to virtual address va in the
+// address space of the page table `pagetable`, which does not have to be active.
+//
+// returns: 0 on success, or -1 if a page of [va, va + n) is not mapped in
+// pagetable (in which case the bytes before that page may have been copied).
+int copy_to_address_space(pagetable_t pagetable, uint64 va, const void* src,
+                          uint64 n);
+
+// Frees a page table and everything it owns: for user-half mappings both the
+// tables and the mapped frames, for kernel-half mappings only the per-process
+// table pages (the frames there are shared kernel/device RAM). Safe on nullptr.
+void pagetable_destroy(pagetable_t l4);
+
 #endif  // _MMU_MAP_H

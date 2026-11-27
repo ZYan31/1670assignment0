@@ -220,11 +220,14 @@ static void print_pi(void) {
  */
 
 int main(void) {
+  uint64 t0 = ticks();
   compute_pi();
+  uint64 t1 = ticks();
 
 #if PI_PRINT
   print_pi();
 #endif
 
+  printf("pi: computed %d digits in %lu ms\r\n", PI_DIGITS, (unsigned long)(t1 - t0));
   exit(0);
 }

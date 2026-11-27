@@ -3,6 +3,8 @@
 
 #include "types.h"
 
+struct proc;  // forward declaration: load_elf() takes a struct proc*
+
 #define ELF_MAGIC 0x464C457FU  // '\x7F'.'E'.'L'.'F' (little endian)
 
 // E_IDENT related
@@ -81,6 +83,13 @@ enum p_type {
   PT_HIPROC = 0x7fffffff
 };
 
+// Segment permission flags (p_flags).
+enum p_flags {
+  PF_X = 0x1,  // executable
+  PF_W = 0x2,  // writable
+  PF_R = 0x4,  // readable
+};
+
 struct elf_prog_header {
   uint32 p_type;    // Segment described
   uint32 p_flags;   // Segment-dependant flags (e.g.: R/W/E permissions)
@@ -124,11 +133,11 @@ void print_elf_prog_header(const struct elf_prog_header*);
 
 // Load an ELF executable (currently stored in memory at ehdr) into process
 // memory starting at the given physical address (pa_start).
-void* load_elf(struct elf_header* ehdr, void* pa_start);
+int load_elf(struct elf_header* ehdr, struct proc* p);
 
-// Load an ELF into the process' region (PROC_START + pid*PROC_SIZE) and record
-// its entry point in the descriptor.
+// Build the process's address space from the ELF and set up its first saved
+// context. Returns 0 on success, -1 on failure (caller frees the proc entry).
 struct proc;
-void load_elf_into_proc(struct elf_header* ehdr, struct proc* proc);
+int load_elf_into_proc(struct elf_header* ehdr, struct proc* proc);
 
 #endif  // __ELF_H

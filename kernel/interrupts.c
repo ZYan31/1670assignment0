@@ -1,5 +1,6 @@
 #include "interrupts.h"
 #include "syscall.h"   // sys_exit(): kill a faulting process via the exit handler
+#include "vm/fault.h"  // fault_decode()/fault_print(): decode a page fault from ESR/FAR
 
 int64 timer;
 
@@ -10,6 +11,14 @@ void handle_sync_exception(context_t* ctx){
     asm volatile ("mrs %0, esr_el1" : "=r"(esr));   // read sysreg -> C var
     asm volatile("mrs %0, elr_el1" : "=r" (elr));
     asm volatile("mrs %0, far_el1" : "=r" (far));
+    // Decode before anything else runs: FAR_EL1 describes the MOST RECENT abort,
+    // so a later faulting access would overwrite it. A page fault from EL1 means
+    // the kernel itself touched something it couldn't translate -- unrecoverable.
+    struct fault f;
+    if (fault_decode(esr, elr, &f)) {
+        fault_print(&f);
+        panic("kernel page fault");
+    }
     printf("ESR_EL1 = %p\r\n", (void*)esr);
     uint64 ec = (esr >> 26) & 0b111111;
     printf("ESR_EL1 31:26 = %p\r\n", (void*)ec);
@@ -34,18 +43,22 @@ void handle_el0_sync(context_t* ctx){
         syscall_num = (esr & ESR_EL1_IMM_MASK);
         handle_syscall(ctx, syscall_num);
     } else {
-        //print process which caused exception
-        // how to get the process?
-        printf("  Exception caused by: %s, PID: %d\r\n", p->procName, p->processID);
-        printf("  Exception Class = %p\r\n", (void*)ex_class);
-        //printf("  ESR_EL1 = %p\r\n", (void*)esr);
-        printf("  ELR_EL1 = %p\r\n", (void*)elr);
-        if(0x20 <= ex_class && ex_class <= 0x25){
-            printf("  FAR_EL1 = %p\r\n", (void*)far);
+        // Decode before anything else: FAR_EL1 holds only the most recent abort.
+        struct fault f;
+        if (fault_decode(esr, elr, &f)) {
+            // A page fault. Report it specifically, then kill as usual.
+            printf("[kernel] killed pid %d (%s): ", p->processID, p->procName);
+            fault_print(&f);
+        } else {
+            // Some other EL0 trap (not an abort): fall back to a generic dump.
+            printf("  Exception caused by: %s, PID: %d\r\n", p->procName, p->processID);
+            printf("  Exception Class = %p\r\n", (void*)ex_class);
+            printf("  ELR_EL1 = %p\r\n", (void*)elr);
         }
         ctx->regs[0] = -1;
         sys_exit(ctx);
     }
+    (void)far;
     //panic("handle_el0_sync: unhandled EL0 synchronous exception");
 }
 
@@ -63,6 +76,9 @@ void handle_interrupt(context_t* ctx){
     // }
     uint64 source = mmio_read32(CORE0_INTERRUPT_SOURCE);
     if (source & (0b1 << 1)){
+        // A tick that arrives before the first process is scheduled (boot window)
+        // has no running process to bill or preempt: just re-arm and return.
+        if (current_process == nullptr){ timer_interrupt(); restore_context(ctx); }
         // This tick belonged to the process that was running.
         current_process->cpu_ticks++;
         // Age every waiting process (not the one running, still RUNNING here).

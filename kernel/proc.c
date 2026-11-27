@@ -42,26 +42,14 @@ struct proc *allocproc(){
             // Each process owns a fixed 1MiB slice of RAM keyed by its PID.
             // sp stack pointer starts at the top of that slice.
             p -> stack = (void*)((uint64)PROC_START + (uint64)(i + 1) * PROC_SIZE);
-            p -> kernel_stack = (void*)((uint64)KSTACKS_BASE+ (uint64)(i + 1) * KSTACK_SIZE);
+            p -> kernel_stack = (void*)KERNEL_PHYS_TO_VIRT((uint64)KSTACKS_BASE + (uint64)(i + 1) * KSTACK_SIZE);
             // Earlier-loaded procs rank above the later ones
             p -> priority = (i+1) * PRIORITY_SCALE;
             rb_init(&p->input_buf);
             p->usesBuf = false;
             p->ppid = 0;                 // default: root/no parent; spawn() overrides
-            //initializing the canvases for each process via framebuffer.
-            struct fb_info* fb = fb_get();
-            //address of base of proc mem + canvas offset.
-            p->proc_canvas = (struct canvas*)((void*)((uint64)PROC_START + 
-            (uint64)(i* PROC_SIZE)) + CANVAS_OFFSET);
-            *p->proc_canvas = (struct canvas){
-                .pixels = (void*)((uint64)PROC_START + (uint64)(i* PROC_SIZE)) 
-                + CANVAS_OFFSET + sizeof(struct canvas),
-                .height = fb->height/2 - 4,
-                .width = fb->width/2 - 4,
-                .stride = fb->width/2 - 4 
-            };
-            p->canvas_pixels = (void*)((uint64)PROC_START +
-            (uint64)(i* PROC_SIZE)) + CANVAS_OFFSET + sizeof(struct canvas);
+            p->proc_canvas = nullptr;
+            p->canvas_pixels = nullptr;
             p->usesScreen = false;
             p->uses_vsync = false;
             p->fd_table[0] = &console;

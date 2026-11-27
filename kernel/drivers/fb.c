@@ -86,7 +86,7 @@ int fb_init(void) {
     //       before returning, so that user programs can tell there is no display.
     return 0;   // the GPU said no
   }
-  fb->pixels = (uint32*)(uint64)(0x3FFFFFFF & mbox_buf[28]); //0x3FFFFFFF is exactly top 2 bits = 0.
+  fb->pixels = (uint32*)KERNEL_PHYS_TO_VIRT(0x3FFFFFFF & mbox_buf[28]); //0x3FFFFFFF is exactly top 2 bits = 0.
   fb->width = FB_WIDTH;
   fb->height = FB_HEIGHT;               // VISIBLE height; the buffer is 2x this tall
   fb->depth = FB_DEPTH;

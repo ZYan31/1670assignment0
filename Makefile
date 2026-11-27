@@ -63,7 +63,7 @@ endif
 # address where it is loaded (kernel/linker.ld). With VM_ENABLED = 1, it is
 # linked at high virtual addresses (kernel/linker-vm.ld), which only work once
 # boot.S has turned on the MMU.
-VM_ENABLED = 0
+VM_ENABLED = 1
 ifeq ($(VM_ENABLED),0)
     KLINKERSCRIPT = kernel/linker.ld
 else ifeq ($(VM_ENABLED),1)

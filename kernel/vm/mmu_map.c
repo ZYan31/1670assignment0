@@ -2,10 +2,9 @@
 #include "mmu_macros.h"
 #include "mmu_regs.h"
 #include "kalloc.h"
+#include "utils.h"
 
 pagetable_t pagetable_create(void) {
-    // unclear where the pagetbable mechanics should go. where each pointer is within each.
-    // what exactly is a page within a pagetable.
     return (pagetable_t)kalloc();
 }
 // Maps one virtual page to one physical page, and allocates any missing
@@ -120,6 +119,63 @@ int pagetable_translate(pagetable_t l4, uint64 va, uint64* pa){
     if (!slot || !(*slot & DESC_VALID) || !(*slot & DESC_PAGE)){ return -1;}  // valid AND a page
     *pa = (*slot & DESC_ADDR_MASK) | (va & 0xFFF);   // write the answer through pa (the OUT pointer)
     return 0;
+}
+
+// Copies n bytes from kernel memory at src to virtual address va in the address
+// space of `pagetable`, which need not be active. Walks page by page: translate
+// va to a physical address, reach it through the high map (mmu_pa_to_ptr), and
+// copy up to the end of that page before moving on.
+int copy_to_address_space(pagetable_t pagetable, uint64 va, const void* src,
+                          uint64 n){
+    const uint8* s = (const uint8*)src;
+    while (n > 0){
+        uint64 pa;
+        if (pagetable_translate(pagetable, va, &pa) != 0) return -1;  // page not mapped
+        uint64 chunk = PAGE_SIZE - (va & PAGE_MASK);   // bytes left in this page
+        if (chunk > n) chunk = n;
+        memcpy(mmu_pa_to_ptr(pa), s, chunk);
+        va += chunk;
+        s  += chunk;
+        n  -= chunk;
+    }
+    return 0;
+}
+
+// Recursively frees one subtree. `table` is a level-`lvl` table; interior
+// levels (0..2) hold child tables, level 3 holds leaf page descriptors.
+// user_half gates leaf frames to the user half; within it we still free only
+// frames that came from kalloc -- the canvas and the identity-mapped
+// peripherals also live low, and those are reserved RAM/MMIO we must not touch.
+static void destroy_level(pagetable_t table, int lvl, bool user_half) {
+    for (int i = 0; i < 512; i++) {
+        uint64 desc = table[i];
+        if (!(desc & DESC_VALID)) continue;
+        if (lvl < 3) {                                  // points to a child table
+            pagetable_t child = (pagetable_t)mmu_pa_to_ptr(desc & DESC_ADDR_MASK);
+            destroy_level(child, lvl + 1, user_half);
+            kfree(child);
+        } else if (user_half) {
+            uint64 pa = desc & DESC_ADDR_MASK;
+            if (is_kalloc_page(pa))                       // a frame we kalloc'd
+                kfree(mmu_pa_to_ptr(pa));
+        }
+    }
+}
+
+// Frees a page table and everything it owns. User-half mappings (L4 slots
+// 0..255) free both their tables and their frames; kernel-half mappings
+// (slots 256..511) free only the per-process table pages, never the shared
+// kernel/device frames behind them. Safe on nullptr.
+void pagetable_destroy(pagetable_t l4) {
+    if (!l4) return;
+    for (int i = 0; i < 512; i++) {
+        uint64 desc = l4[i];
+        if (!(desc & DESC_VALID)) continue;
+        pagetable_t child = (pagetable_t)mmu_pa_to_ptr(desc & DESC_ADDR_MASK);
+        destroy_level(child, 1, i < 256);   // i < 256: user half, frames are ours
+        kfree(child);
+    }
+    kfree(l4);
 }
 
 // 1. create a page table;

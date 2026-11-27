@@ -13,11 +13,18 @@
 #include "userprogs.h"   // find_program(), struct proginfo, PROG_MAXNAME
 #include "elf.h"         // load_elf_into_proc()
 #include "userprogs.h"
+#include "vm/mmu_macros.h"
+#include "vm/mmu_regs.h"
+#include "vm/mmu_map.h"    // pagetable_add_range_mapping()
+#include "vm/tlb.h"        // tlb_flush_va()
+#include "vm/mmu_init.h"    // kernel_pagetable
+#include "kalloc.h"         // kalloc_nfree()
+#include "vm/mmu_switch.h"  // mmu_switch_pagetable()
 
 static int64 (*syscall_table[64])(context_t* ctx);
 
 static int64 sys_yield(context_t* ctx){
-    DEBUG(printf("yield: %s (pid %d)\r\n", current_process->procName,
+    DEBUG_L(2, printf("yield: %s (pid %d)\r\n", current_process->procName,
   current_process->processID));
     handle_yield(ctx);
     return 0;
@@ -37,7 +44,7 @@ static int64 sys_write(context_t* ctx){
     int fd = ctx->regs[0]; 
     const void* buf = (void*)ctx->regs[1]; 
     size_t n = ctx->regs[2];
-    if(user_range_ok(buf, (uint64)n)){return -1;}
+    if(user_range_ok(buf, (uint64)n, false)){return -1;}   // kernel reads buf
     struct file* f = fd_lookup(fd);
     char kbuf[128];
     if(!f){return -1;}
@@ -77,7 +84,7 @@ static int64 sys_read(context_t* ctx){
     int fd = ctx->regs[0];
     void* buf = (void*)ctx->regs[1];
     size_t n = ctx->regs[2];
-    if(user_range_ok(buf, (uint64)n)){return -1;}   // reject bad range
+    if(user_range_ok(buf, (uint64)n, true)){return -1;}   // kernel writes buf
     struct file* f = fd_lookup(fd);
     if(!f){return -1;}                               // reject bad fd
     if(f->ft == FILE_PIPE_WRITE){return -1;}         // can't read a pipe's write end
@@ -145,7 +152,7 @@ static int64 sys_process_info(context_t* ctx){
     int max = (int)ctx->regs[1];
     if (max < 0 ){return -1;}
     size_t n = max*sizeof(struct proc_info);
-    if(user_range_ok(buf, (uint64)n)){return -1;}
+    if(user_range_ok(buf, (uint64)n, true)){return -1;}   // kernel writes buf
     int filled = 0;
     for (int i = 0 ; i < NPROC && filled < max; i++){
         struct proc_info tmp;
@@ -162,7 +169,7 @@ static int64 sys_init_canvas(context_t* ctx){
     struct proc* p = current_process;
     struct fb_info* fb = fb_get();
     if (!fb) return 0;                                   // no display -> NULL
-    if (p->usesScreen) return (int64)p->proc_canvas;     // already has a window
+    if (p->usesScreen) return (int64)USER_CANVAS_BASE;     // already has a window
 
     // Mark the grid cell each live window occupies (derived from its rect).
     uint32 cw = fb->width/2, ch = fb->height/2;
@@ -180,8 +187,28 @@ static int64 sys_init_canvas(context_t* ctx){
     // Claim the cell: place the window and turn drawing on.
     p->window = (struct rect){ .x = cw*(cell%2)+2, .y = ch*(cell/2)+2,
                                .w = cw-4, .h = ch-4 };    // 2px border on every side
-    p->usesScreen = true;
-    return (int64)p->proc_canvas;                        // address in proc's own memory
+
+    // Back this proc's canvas with its slot in the canvas region: zero the
+    // stale pixels, map it into the proc's page table, fill the header.
+    uint64 pa   = CANVASES_BASE + (p->processID) * CANVAS_SIZE;
+    uint64 u_va = USER_CANVAS_BASE;
+    void*  k_va = mmu_pa_to_ptr(pa);
+    if (pagetable_add_range_mapping(p->top_pt, u_va, pa, CANVAS_SIZE,
+                                    DESC_DATA_PAGE_ATTR) != 0)
+        return 0;                                         // map failed -> no window
+    memset(k_va, 0, CANVAS_SIZE);
+    struct canvas* c = (struct canvas*)k_va;
+    c->pixels = (void*)(u_va + sizeof(struct canvas));    // the proc's own address
+    c->width  = fb->width/2  - 4;
+    c->height = fb->height/2 - 4;
+    c->stride = fb->width/2  - 4;
+    p->proc_canvas   = c;                                 // kernel pointers, for
+    p->canvas_pixels = (char*)k_va + sizeof(struct canvas); //   the compositor
+    p->usesScreen = true;                                 // only now: drawing is on
+    // This maps into the active table, so invalidate each new page's TLB entry.
+    for (uint64 va = u_va; va < u_va + CANVAS_SIZE; va += PAGE_SIZE)
+        tlb_flush_va(va);
+    return (int64)USER_CANVAS_BASE;                       // address in proc's own memory
 }
 
 static int64 sys_wait_for_vsync(context_t* ctx){
@@ -205,10 +232,16 @@ static int64 sys_spawn(context_t* ctx){
     struct proc* process = allocproc();
     if (!process) return -1;                      // table full: no panic, just fail
 
+    process->fd_table[0]->ref_ct--;               // drop the console refs allocproc installed
+    process->fd_table[1]->ref_ct--;
     process->fd_table[0] = in;  in->ref_ct++;     // child inherits parent's chosen fds
     process->fd_table[1] = out; out->ref_ct++;
     process->ppid = current_process->processID;
-    load_elf_into_proc((struct elf_header*)program->elf_start, process);
+    if (load_elf_into_proc((struct elf_header*)program->elf_start, process)) {
+        in->ref_ct--;  out->ref_ct--;             // undo the inherited fd bumps
+        process->state = UNUSED;                  // free the table entry
+        return -1;
+    }
     process->state = RUNNABLE;                     // last: child is fully built
     return (int64)process->processID;
 }
@@ -222,18 +255,23 @@ int64 sys_exit(context_t* ctx){
     current_process->state = ZOMBIE;
     current_process->ex_stat = status;
     proc_close_fds(current_process);
-        if(foreground_pid == (int32)current_process->processID){
-            int anc = closest_reader_ancestor(current_process);   // parent-chain reader
-            if (anc >= 0){
-                foreground_pid = anc;
-            } else {
-                foreground_pid = 0;                               // else next Shift+Tab reader
-                for (int i = 1; i <= NPROC+1; i++){
-                    if (process_table[(foreground_pid + i) % NPROC].usesBuf) {
-                        foreground_pid =(foreground_pid + i) % NPROC; break;}
-                }
+    if(foreground_pid == (int32)current_process->processID){
+        int anc = closest_reader_ancestor(current_process);   // parent-chain reader
+        if (anc >= 0){
+            foreground_pid = anc;
+        } else {
+            foreground_pid = 0;                               // else next Shift+Tab reader
+            for (int i = 1; i <= NPROC+1; i++){
+                if (process_table[(foreground_pid + i) % NPROC].usesBuf) {
+                    foreground_pid =(foreground_pid + i) % NPROC; break;}
             }
         }
+    }
+    mmu_switch_pagetable(mmu_ptr_to_pa(kernel_pagetable));
+    pagetable_destroy(current_process->top_pt);
+    current_process->top_pt = nullptr;
+    DEBUG(printf("exit: pid %d, %lu pages free\r\n",
+                 current_process->processID, kalloc_nfree()));
     wakeup(current_process);
     scheduler();
     return 0;
@@ -256,7 +294,7 @@ static int64 sys_wait(context_t* ctx){
 static int64 sys_pipe(context_t* ctx){
     // int fds[2] = ctx->regs[0];                 // original draft
     int* ufds = (int*)ctx->regs[0];
-    if(user_range_ok(ufds, 2 * sizeof(int))){return -1;}   // fds not in caller memory
+    if(user_range_ok(ufds, 2 * sizeof(int), true)){return -1;}   // kernel writes fds back
 
     int lo = -1, hi = -1;                          // two lowest free descriptors
     for(int i = 0; i < MAX_NUM_FDS; i++){

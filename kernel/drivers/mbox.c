@@ -1,5 +1,5 @@
 #include "drivers/mbox.h"
-
+#include "vm/mmu_macros.h"
 #include "types.h"
 #include "utils.h"
 
@@ -13,7 +13,10 @@ int mbox_call(volatile uint32* buf) {
   // Build the message word: the buffer's address in the top 28 bits, the
   // channel number in the bottom 4. This is why the buffer has to be 16-byte
   // aligned -- otherwise its low bits would collide with the channel.
-  uint32 msg = ((uint32)(uint64)buf & ~0xFu) | (MBOX_CH_PROP & 0xFu);
+  // The GPU knows nothing about our page tables: it needs the buffer's
+  // *physical* address, not the (high) virtual address that buf holds.
+  uint64 pa = mmu_ptr_to_pa((uint64*)(uint64)buf);
+  uint32 msg = ((uint32)pa & ~0xFu) | (MBOX_CH_PROP & 0xFu);
 
   // Wait until the GPU has room for a request.
   while (mmio_read32(MBOX_STATUS) & MBOX_FULL) {

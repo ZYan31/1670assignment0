@@ -19,6 +19,7 @@
 #include "drivers/fb.h"
 #include "syscall.h"
 #include "vm/mmu_test.h"
+#include "vm/mmu_init.h"
 
 typedef void (*vprintf_fn)(const char*, va_list);
 //making a printf_fn that is the right space/size for the pointer.
@@ -36,15 +37,16 @@ int64 (*syscall_table[64])(context_t* ctx);
 
 void kernel_main(void) {
 	uart_init();
+    exception_init(exception_vector_table);
     gpio_init();
     // klib_init();   // removed: no more fixed-address trampolines
     printf("Hello world from Duckie!\r\n");
-    exception_init(exception_vector_table);
     enable_interrupt_controller();
     enable_interrupts();
     printf("Starting pid 0 (hello)");
     console_init();
     fb_init();
+    mmu_init();
     struct fb_info* fb = fb_get();
     (void)fb;
     // Leftover debug fill: paints only one framebuffer half red, so the vsync
@@ -58,11 +60,11 @@ void kernel_main(void) {
     //NORMAL kernel
     mmu_run_tests();  // Quest 2: page-table tests, before the first process starts
     init();
-    timer_init(scheduler);
     print_process_table();
     syscall_init();
-    current_process = &process_table[0];
-    restore_context(process_table[0].context);
+    timer_init(scheduler);        // arm preemption LAST: after the slow boot prints,
+                                  // just before the first process runs (current_process set)
+    resume(&process_table[0]);   // switches to its page table, then restores context
     
     // //TEST RINGBUFFER
     // printf("ringbuf test - type something\r\n");

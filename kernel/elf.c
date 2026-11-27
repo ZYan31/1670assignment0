@@ -3,6 +3,11 @@
 #include "printf.h"
 #include "utils.h"
 #include "aarch64.h"
+#include "vm/mmu_map.h"
+#include "vm/mmu_macros.h"
+#include "vm/mmu_regs.h"
+#include "vm/mmu_init.h"
+#include "kalloc.h"
 
 void print_elf_header(const struct elf_header* ehdr) {
   printf("ELF header:\r\n");
@@ -265,83 +270,74 @@ void apply_relocations(void* pa_start, struct elf_header* ehdr) {
   }
 }
 
-void load_elf_into_proc(struct elf_header* ehdr, struct proc* proc){
-  void* pa_start = (void*)((uint64)PROC_START + (uint64)proc->processID * PROC_SIZE);
-  void* entrypoint = load_elf(ehdr, pa_start);
-  proc->entryPoint = entrypoint;
+int load_elf_into_proc(struct elf_header* ehdr, struct proc* proc){
+  int ret = load_elf(ehdr, proc);
+  if (ret != 0) return ret;   // load failed; spawn() handles the -1 path
   context_t* context = (context_t*)((uint64)proc->kernel_stack - (uint64)sizeof(context_t));
   memset(context, 0, sizeof(context_t));
-  context->elr_el1 = (uint64)entrypoint;
-  context->sp_el0 = (uint64)proc->stack;
+  context->elr_el1 = (uint64)proc->entryPoint;   // e_entry, no slot added
+  context->sp_el0 = USER_STACK_TOP;              // stack grows down from here
   context->spsr_el1 = SPSR_USER;
   proc->context = context;
+  return ret;
 }
 
-void* load_elf(struct elf_header* ehdr, void* pa_start) {
-  // Parse ELF header
+int load_elf(struct elf_header* ehdr, struct proc* p) {
+  // Parse ELF header + Sanity checks
   if (ehdr->e_ident[EI_MAG0] != ELFMAG0 || ehdr->e_ident[EI_MAG1] != ELFMAG1 ||
-      ehdr->e_ident[EI_MAG2] != ELFMAG2 || ehdr->e_ident[EI_MAG3] != ELFMAG3) {
-    panic("Invalid ELF magic: %x %x %x %x", ehdr->e_ident[EI_MAG0],
-          ehdr->e_ident[EI_MAG1], ehdr->e_ident[EI_MAG2],
-          ehdr->e_ident[EI_MAG3]);
-  }
-
-  // Sanity checks
-  if (ehdr->e_ident[EI_CLASS] != ELFCLASS64) {
-    panic("Not a ELF64");
-  }
-  if (ehdr->e_ident[EI_DATA] != ELFDATA2LSB) {
-    panic("Unsupported endianess");
-  }
-  if (ehdr->e_machine != EM_AARCH64) {
-    panic("Machine is not AArch64");
-  };
+      ehdr->e_ident[EI_MAG2] != ELFMAG2 || ehdr->e_ident[EI_MAG3] != ELFMAG3 ||
+      ehdr->e_ident[EI_CLASS] != ELFCLASS64 || ehdr->e_ident[EI_DATA] != ELFDATA2LSB
+    || ehdr->e_machine != EM_AARCH64) {return -1;}
 
   // Load program headers in memory
   bool found = false;
   struct elf_prog_header* ph;
 
+  //loading ELF_PT_LOAD segments
+  pagetable_t pt = pagetable_create();
+  if (!pt) {return -1;}
+  if (mmu_map_kernel(pt) != 0) {goto fail;}
   for (int i = 0, offset = ehdr->e_phoff; i < ehdr->e_phnum;
        ++i, offset += sizeof(struct elf_prog_header)) {
     ph = (struct elf_prog_header*)((char*)ehdr + offset);
-
-    // Only load loadable segments
-    if (ph->p_type != PT_LOAD) {
-      continue;
-    }
-
-    // Sanity checks
-    if (ph->p_memsz < ph->p_filesz)
-      panic("In program header: memsz < filesz\r\n");
-    if (ph->p_vaddr + ph->p_memsz < ph->p_vaddr)
-      panic("In program header: load would overflow");
-
+    if (ph->p_type != PT_LOAD) {continue;}
+    if (ph->p_memsz < ph->p_filesz || ph->p_vaddr + ph->p_memsz < ph->p_vaddr){goto fail;}
+    if (ph->p_vaddr < USER_MIN_VA || ph->p_vaddr + ph->p_memsz > USER_CANVAS_BASE) goto fail;
     found = true;
-
-    void* src = (char*)ehdr + ph->p_offset;
-    void* dest = pa_start + ph->p_vaddr;
-
-    memmove(dest, src, ph->p_filesz);
-
-    // Zero the BSS region, which is for data expected to be initialized to zero
-    // This is the portion of the segment that exists in memory
-    // (p_memsz) but not in the file (p_filesz).
-    if (ph->p_memsz > ph->p_filesz) {
-      memset((char*)dest + ph->p_filesz, 0, ph->p_memsz - ph->p_filesz);
+    if ((ph->p_flags & PF_W) && (ph->p_flags & PF_X)) goto fail;  // no writable+executable
+    uint64 attr = DESC_VALID | DESC_PAGE | DESC_ATTRINDX(MAIR_IDX_NORMAL) |
+                  DESC_SH_INNER | DESC_AF | DESC_NX_KERNEL;        // EL1 never executes user memory
+    attr |= (ph->p_flags & PF_W) ? DESC_AP_ALL_RW : DESC_AP_ALL_RO;
+    if (!(ph->p_flags & PF_X)) attr |= DESC_NX_USER;               // UXN unless the segment is code
+    uint64 va_lo = PAGE_ALIGN_DOWN(ph->p_vaddr);
+    uint64 va_hi = PAGE_ALIGN_UP(ph->p_vaddr + ph->p_memsz);
+    for(uint64 va = va_lo; va < va_hi; va += PAGE_SIZE){
+      void* page = kalloc();
+      if (!page) goto fail;
+      uint64 pa = mmu_ptr_to_pa((uint64*)page);
+      // add_mapping frees its own tables on failure, but not this frame.
+      if(pagetable_add_mapping(pt, va, pa, attr) != 0){kfree(page); goto fail;}
     }
+    if(copy_to_address_space(pt, ph->p_vaddr, (char*)ehdr + ph->p_offset, ph->p_filesz)!=0)
+      goto fail;
+  }
+  if (!found) goto fail;
+
+  // Map the user stack: fresh pages for [USER_STACK_TOP - USER_STACK_SIZE, USER_STACK_TOP).
+  for (uint64 va = USER_STACK_TOP - USER_STACK_SIZE; va < USER_STACK_TOP; va += PAGE_SIZE) {
+    void* page = kalloc();
+    if (!page) goto fail;
+    if (pagetable_add_mapping(pt, va, mmu_ptr_to_pa((uint64*)page),
+                              DESC_DATA_PAGE_ATTR) != 0){kfree(page); goto fail;}
   }
 
-  if (!found) {
-    panic("Could not find any PT_LOAD segment in ELF");
-  }
+  // First saved context: save the table; entry is e_entry itself, stack is USER_STACK_TOP.
+  // map the user process stack in physical memory. 
+  p->top_pt = pt;
+  p->entryPoint = (void*)ehdr->e_entry;
+  return 0;
 
-  // Apply any relocations present in the ELF file.
-  // Relocations are used to adjust any addresses of global variables or
-  // functions so that they reflect the correct addresses of where the program
-  // is loaded into memory.
-  apply_relocations(pa_start, ehdr);
-
-  // return the entry point of the loaded ELF, adjusted by the physical address
-  // at which the process starts.
-  return (void*)((char*)ehdr->e_entry + (uint64)pa_start);
+fail:
+  pagetable_destroy(pt);   // free every frame and table built so far
+  return -1;
 }

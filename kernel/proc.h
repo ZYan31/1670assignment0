@@ -43,6 +43,7 @@ struct proc {
     struct file* fd_table[MAX_NUM_FDS];
     uint32 ppid;
     uint32 ex_stat;
+    void* top_pt;
 };
 
 extern struct proc  process_table[NPROC];

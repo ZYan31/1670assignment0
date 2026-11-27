@@ -1,6 +1,10 @@
 #include "context.h"
 #include "proc.h"
 #include "printf.h"
+#include "vm/mmu_switch.h"   // mmu_switch_pagetable()
+#include "vm/mmu_macros.h"   // mmu_ptr_to_pa()
+#include "vm/mmu_switch.h"
+#include "vm/mmu_macros.h"
 //void yield_entry(void) {}
 
 #define SCHED_RR 0
@@ -48,6 +52,8 @@ struct proc* pick_next(){
         // if max found, break. if no max, then trigger if condition to re-add priority
 
 void resume(struct proc*p){
+    if (p != current_process)
+        mmu_switch_pagetable(mmu_ptr_to_pa(p->top_pt));
     current_process = p;
     current_process->state = RUNNING;
     current_process->age = 0;

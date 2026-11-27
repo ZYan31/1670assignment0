@@ -157,6 +157,24 @@
   (DESC_VALID | DESC_PAGE | DESC_ATTRINDX(MAIR_IDX_NORMAL) | DESC_AP_ALL_RW | \
    DESC_SH_INNER | DESC_AF | DESC_NX_KERNEL)
 
+// Kernel code: EL1 read-only + executable (PXN clear), EL0 no access. Read-only
+// so it cannot be patched; UXN set so EL0 cannot jump into it.
+#define DESC_KERN_CODE_PAGE_ATTR                                              \
+  (DESC_VALID | DESC_PAGE | DESC_ATTRINDX(MAIR_IDX_NORMAL) | DESC_AP_EL1_RO | \
+   DESC_SH_INNER | DESC_AF | DESC_NX_USER)
+
+// Kernel read-only data + embedded programs: EL1 read-only, no execute, EL0
+// no access.
+#define DESC_KERN_RODATA_PAGE_ATTR                                           \
+  (DESC_VALID | DESC_PAGE | DESC_ATTRINDX(MAIR_IDX_NORMAL) | DESC_AP_EL1_RO | \
+   DESC_SH_INNER | DESC_AF | DESC_NX_KERNEL | DESC_NX_USER)
+
+// Kernel data/bss, stacks, the kalloc pool, the high-map canvases, and the
+// framebuffer: EL1 read/write, no execute, EL0 no access.
+#define DESC_KERN_DATA_PAGE_ATTR                                              \
+  (DESC_VALID | DESC_PAGE | DESC_ATTRINDX(MAIR_IDX_NORMAL) | DESC_AP_EL1_RW | \
+   DESC_SH_INNER | DESC_AF | DESC_NX_KERNEL | DESC_NX_USER)
+
 // Put the 8-bit memory attribute attr in slot idx (0-7) of MAIR_EL1.
 #define MAIR_ATTR(idx, attr) ((U64C(0xFF) & (attr)) << (8 * (idx)))
 

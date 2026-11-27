@@ -140,6 +140,10 @@ int main(void) {
 
   pong_fill(&canvas, 0, 0, canvas.w, canvas.h, BG_COLOR);
 
+  int pid = getpid();
+  uint64 window_start = ticks();   // start of the current 5-second measuring window
+  uint32 frames = 0;
+
   for (;;) {
     pong_frame_wait();
 
@@ -175,5 +179,15 @@ int main(void) {
     pong_fill(&canvas, x, y, BOX_W, BOX_H, BOX_COLOR);
 
     pong_frame_done();
+
+    // Every ~5 seconds, report this pong's frame rate so several are tellable apart.
+    frames++;
+    uint64 now = ticks();
+    if (now - window_start >= 5000) {
+      printf("pong pid %d: %lu frames/s\r\n", pid,
+             (unsigned long)((uint64)frames * 1000 / (now - window_start)));
+      frames = 0;
+      window_start = now;
+    }
   }
 }
