@@ -12,9 +12,9 @@ How each number is produced:
 
 | Configuration | pi (ms) | pong (frames/s, each of four) | Compositor (µs/frame) |
 |---|---|---|---|
-| Caches off (Quest 4) | 3996 | 60, 60, 60, 60 | 155 |
+| Caches off (Quest 4) | 3996 | 60, 60, 60, 60 | 59176 |
 | Caches on, framebuffer as device memory | _TODO (Pi)_ | _TODO_ | _TODO_ |
-| Caches on, framebuffer Normal non-cacheable (Part B choice) | _TODO (Pi)_ | _TODO_ | _TODO_ |
+| Caches on, framebuffer Normal non-cacheable (Part B choice) | 545 | 60, 60, 60, 60 | 4125 |
 
 ## Framebuffer memory-type choice (Part B)
 
