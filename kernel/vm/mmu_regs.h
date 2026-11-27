@@ -83,6 +83,7 @@
 // (MAIR_VALUE, below, puts these memory types into these slots.)
 #define MAIR_IDX_NORMAL 0
 #define MAIR_IDX_DEVICE 1
+#define MAIR_IDX_NORMAL_NC 2  // Normal, non-cacheable (framebuffer)
 
 // Attributes for a table descriptor, in a top-level, 2nd-level, or 3rd-level
 // table:
@@ -175,6 +176,13 @@
   (DESC_VALID | DESC_PAGE | DESC_ATTRINDX(MAIR_IDX_NORMAL) | DESC_AP_EL1_RW | \
    DESC_SH_INNER | DESC_AF | DESC_NX_KERNEL | DESC_NX_USER)
 
+// Framebuffer: Normal non-cacheable, EL1 read/write, no execute, EL0 no access.
+// The GPU scans this out of RAM, so stores must not linger in the cache; the
+// compositor only needs a dsb sy before the flip, never a cache clean.
+#define DESC_FB_PAGE_ATTR                                                        \
+  (DESC_VALID | DESC_PAGE | DESC_ATTRINDX(MAIR_IDX_NORMAL_NC) | DESC_AP_EL1_RW | \
+   DESC_SH_INNER | DESC_AF | DESC_NX_KERNEL | DESC_NX_USER)
+
 // Put the 8-bit memory attribute attr in slot idx (0-7) of MAIR_EL1.
 #define MAIR_ATTR(idx, attr) ((U64C(0xFF) & (attr)) << (8 * (idx)))
 
@@ -187,14 +195,17 @@
 //          no early write acknowledgement): the strictest kind there is.
 #define MAIR_NORMAL_WB 0xFF
 #define MAIR_DEVICE_nGnRnE 0x00
+//   0x44 = 0b0100'0100: Normal memory, outer and inner non-cacheable.
+#define MAIR_NORMAL_NC 0x44
 
 // MAIR_EL1 holds the memory types (normal or device memory, and how normal
 // memory is cached) that descriptors refer to with their AttrIndx bits.
 // vm/mmu_boot.S loads this value into MAIR_EL1 before it turns on the MMU.
 // Slots 2-7 are unused (0).
-#define MAIR_VALUE                              \
-  (MAIR_ATTR(MAIR_IDX_NORMAL, MAIR_NORMAL_WB) | \
-   MAIR_ATTR(MAIR_IDX_DEVICE, MAIR_DEVICE_nGnRnE))
+#define MAIR_VALUE                               \
+  (MAIR_ATTR(MAIR_IDX_NORMAL, MAIR_NORMAL_WB) |  \
+   MAIR_ATTR(MAIR_IDX_DEVICE, MAIR_DEVICE_nGnRnE) | \
+   MAIR_ATTR(MAIR_IDX_NORMAL_NC, MAIR_NORMAL_NC))
 
 // ID_AA64MMFR0_EL1 bits 3-0 (PARange): the physical address size of this CPU.
 #define MMFR_PARANGE_POS 0

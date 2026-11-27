@@ -2,6 +2,7 @@
 #include "vm/mmu_macros.h"
 #include "types.h"
 #include "utils.h"
+#include "vm/cache.h"   // dcache_clean_poc(), dcache_inval_poc()
 
 // Send one property-channel message to the GPU and wait for the reply.
 //
@@ -17,6 +18,10 @@ int mbox_call(volatile uint32* buf) {
   // *physical* address, not the (high) virtual address that buf holds.
   uint64 pa = mmu_ptr_to_pa((uint64*)(uint64)buf);
   uint32 msg = ((uint32)pa & ~0xFu) | (MBOX_CH_PROP & 0xFu);
+
+  // Push the request out of the cache so the GPU reads what we wrote, not stale
+  // RAM. buf[0] is the message's total size in bytes.
+  dcache_clean_poc((void*)(uint64)buf, buf[0]);
 
   // Wait until the GPU has room for a request.
   while (mmio_read32(MBOX_STATUS) & MBOX_FULL) {
@@ -34,7 +39,9 @@ int mbox_call(volatile uint32* buf) {
     }
     if (mmio_read32(MBOX_READ) == msg) {
       // The GPU has written its answers back into our buffer in place, and
-      // put a status code in buf[1].
+      // put a status code in buf[1]. Drop the stale cache lines so we read the
+      // GPU's reply from RAM, not our pre-call copy.
+      dcache_inval_poc((void*)(uint64)buf, buf[0]);
       return buf[1] == MBOX_SUCCESS;
     }
   }

@@ -36,7 +36,7 @@ int mmu_map_kernel(pagetable_t pagetable){
         { KERNEL_PHYS_TO_VIRT(KSTACKS_BASE), KSTACKS_BASE,
           NPROC * KSTACK_SIZE, DESC_KERN_DATA_PAGE_ATTR },
         { (uint64)fb->pixels, KERNEL_VIRT_TO_PHYS(fb->pixels),
-          (uint64)fb->pitch * FB_HEIGHT * 2, DESC_KERN_DATA_PAGE_ATTR },  // fb is RAM, not MMIO: Normal memory
+          (uint64)fb->pitch * FB_HEIGHT * 2, DESC_FB_PAGE_ATTR },  // Normal non-cacheable: Normal memory
         { KERNEL_PHYS_TO_VIRT(CANVASES_BASE), CANVASES_BASE, CANVAS_SIZE * NPROC, DESC_KERN_DATA_PAGE_ATTR }
     };
     for (uint64 i = 0; i < sizeof(regions) / sizeof(regions[0]); i++) {

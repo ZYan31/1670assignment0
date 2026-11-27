@@ -2,8 +2,10 @@
 #include "printf.h"
 #include "utils.h"
 
-// Must be 16-byte aligned: the low 4 bits of its address encode the channel.
-static volatile uint32 __attribute__((aligned(16))) mbox_buf[36];  // 35 used
+// 64-byte aligned, size a multiple of 64 bytes (48 words = 192 B), so the
+// buffer owns its cache lines: invalidating the GPU's reply can't touch a
+// neighbor. (16-byte alignment would still satisfy the channel's low 4 bits.)
+static volatile uint32 __attribute__((aligned(64))) mbox_buf[48];  // 35 used
 
 // The kernel's private description of the screen. User programs no longer get
 // a struct fb_info at a fixed address; only the kernel sees this, via fb_get().
@@ -21,7 +23,8 @@ uint32 fb_backbuffer_y(void) { return visible_y == 0 ? FB_HEIGHT : 0; }
 // record it as the new visible one. A single-tag SET_VIRT_OFFS message.
 void virt_call(void) {
   uint32 hidden = fb_backbuffer_y();
-  static volatile uint32 __attribute__((aligned(16))) msg[8];
+  // 64-byte aligned, 64-byte size (16 words): its own cache line. 8 words used.
+  static volatile uint32 __attribute__((aligned(64))) msg[16];
   msg[0] = 8 * 4;                    // total size of this buffer, in bytes
   msg[1] = MBOX_REQUEST;             // 0 == "this is a request"
   msg[2] = MBOX_TAG_SET_VIRT_OFFS;   // pan the display

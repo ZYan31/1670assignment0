@@ -7,6 +7,8 @@
 #include "vm/mmu_macros.h"
 #include "vm/mmu_regs.h"
 #include "vm/mmu_init.h"
+#include "vm/mmu_switch.h"   // mmu_switch_pagetable()
+#include "vm/cache.h"        // icache_sync_pou()
 #include "kalloc.h"
 
 void print_elf_header(const struct elf_header* ehdr) {
@@ -297,6 +299,7 @@ int load_elf(struct elf_header* ehdr, struct proc* p) {
   pagetable_t pt = pagetable_create();
   if (!pt) {return -1;}
   if (mmu_map_kernel(pt) != 0) {goto fail;}
+  uint64 code_lo = ~0ULL, code_hi = 0;   // span of all executable segments
   for (int i = 0, offset = ehdr->e_phoff; i < ehdr->e_phnum;
        ++i, offset += sizeof(struct elf_prog_header)) {
     ph = (struct elf_prog_header*)((char*)ehdr + offset);
@@ -320,6 +323,10 @@ int load_elf(struct elf_header* ehdr, struct proc* p) {
     }
     if(copy_to_address_space(pt, ph->p_vaddr, (char*)ehdr + ph->p_offset, ph->p_filesz)!=0)
       goto fail;
+    if (ph->p_flags & PF_X) {              // remember the code span to sync below
+      if (va_lo < code_lo) code_lo = va_lo;
+      if (va_hi > code_hi) code_hi = va_hi;
+    }
   }
   if (!found) goto fail;
 
@@ -331,8 +338,19 @@ int load_elf(struct elf_header* ehdr, struct proc* p) {
                               DESC_DATA_PAGE_ATTR) != 0){kfree(page); goto fail;}
   }
 
+  // With caches on, the code we just wrote sits in the D-cache. Make pt live so
+  // its user VAs translate, sync I/D caches over the code in one call so fetches
+  // see it, then restore the caller's table.
+  if (code_hi != 0) {
+    uint64 cur_ttbr0;
+    asm volatile("mrs %0, ttbr0_el1" : "=r"(cur_ttbr0));
+    mmu_switch_pagetable(mmu_ptr_to_pa(pt));
+    icache_sync_pou((void*)code_lo, code_hi - code_lo);
+    mmu_switch_pagetable(cur_ttbr0);
+  }
+
   // First saved context: save the table; entry is e_entry itself, stack is USER_STACK_TOP.
-  // map the user process stack in physical memory. 
+  // map the user process stack in physical memory.
   p->top_pt = pt;
   p->entryPoint = (void*)ehdr->e_entry;
   return 0;

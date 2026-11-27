@@ -96,6 +96,10 @@ void compositor_tick(){
             }
         }
         if (border_owed > 0) border_owed--;   // one refresh redraws one half's borders
+        // The framebuffer is Normal non-cacheable, so pixel stores go to RAM, not
+        // the cache -- but may still be in flight. One barrier makes sure the GPU
+        // sees them before we flip the halves.
+        asm volatile("dsb sy" ::: "memory");
         virt_call();   // present the hidden half
 
         // Time per frame: accumulate copy+present cost, report every few hundred frames.
