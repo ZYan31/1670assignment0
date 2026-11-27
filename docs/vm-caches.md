@@ -13,7 +13,7 @@ How each number is produced:
 | Configuration | pi (ms) | pong (frames/s, each of four) | Compositor (µs/frame) |
 |---|---|---|---|
 | Caches off (Quest 4) | 3996 | 60, 60, 60, 60 | 59176 |
-| Caches on, framebuffer as device memory | _TODO (Pi)_ | _TODO_ | _TODO_ |
+| Caches on, framebuffer as device memory | 544 | 60, 60, 60, 60 | 4205 |
 | Caches on, framebuffer Normal non-cacheable (Part B choice) | 545 | 60, 60, 60, 60 | 4125 |
 
 ## Framebuffer memory-type choice (Part B)
@@ -25,8 +25,15 @@ little while costing a per-line `dc cvac` clean every frame and polluting the
 shared L2 that every process uses. Non-cacheable stores still get write-combined
 into bursts, so they stay fast, and the GPU sees them with no cache maintenance;
 the only cost is a single `dsb sy` before the mailbox flip to make sure the last
-pixels have left the write buffer. Device memory would need no barrier at all but
-serializes every store (`nGnRnE`), which is far slower — that's the trade-off the
-table's second row measures against.
+pixels have left the write buffer.
+
+What the measurements actually show: the dominant effect by far is simply turning
+the caches **on** — the compositor drops ~14x (59176 → ~4100 us/frame) because
+canvas compositing becomes cached. The framebuffer's memory type is a second-order
+effect: Device (4205 us) and Normal non-cacheable (4125 us) land within ~2% of each
+other, because the compositor's cost is dominated by reading the cached canvases,
+not by framebuffer writes. Normal non-cacheable still comes out marginally ahead
+and needs no per-frame cache maintenance, so it remains the better choice — just by
+a smaller margin than the memory-type story alone would suggest.
 | Caches on, framebuffer as device memory |  |  |  |
 | Caches on, your framebuffer choice from Part B (if not device memory) |  |  |  |
