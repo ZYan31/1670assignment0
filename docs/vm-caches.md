@@ -12,6 +12,6 @@ How each number is produced:
 
 | Configuration | pi (ms) | pong (frames/s, each of four) | Compositor (µs/frame) |
 |---|---|---|---|
-| Caches off (Quest 4) |  |  |  |
+| Caches off (Quest 4) | 3996 | 60, 60, 60, 60 | _pending `DEBUG_LVL=1` run_ |
 | Caches on, framebuffer as device memory |  |  |  |
 | Caches on, your framebuffer choice from Part B (if not device memory) |  |  |  |

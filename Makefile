@@ -48,7 +48,7 @@ CFLAGS += -nostdlib -nostartfiles -ffreestanding
 CFLAGS += -mgeneral-regs-only
 
 # Modify the number of debug prints
-DEBUG_LVL ?= 0
+DEBUG_LVL ?= 1
 ifeq ($(DEBUG_LVL),0)
     CFLAGS += -DDEBUG_LEVEL=0
 else ifeq ($(DEBUG_LVL),1)
