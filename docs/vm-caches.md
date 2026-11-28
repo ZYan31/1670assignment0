@@ -8,7 +8,7 @@ How each number is produced:
 - **pi (ms)** — `user/pi.c` brackets `compute_pi()` with `ticks()` and prints the difference.
 - **pong (frames/s)** — `user/pong.c` counts frames and prints frames/second with its PID every ~5 s.
 - **Compositor (µs/frame)** — `kernel/compositor.c` reads `CNTPCT_EL0` around the copy-and-present
-  work, averages over 300 frames, and prints under `DEBUG()` (build with `make DEBUG_LVL=1`).
+  work, averages over 300 frames, and prints under `DEBUG()` (build with `make DEBUG_LVL=1`). The values were averaged over 900 frames (waited for 3 printouts).
 
 | Configuration | pi (ms) | pong (frames/s, each of four) | Compositor (µs/frame) |
 |---|---|---|---|
@@ -18,22 +18,17 @@ How each number is produced:
 
 ## Framebuffer memory-type choice (Part B)
 
-I map the framebuffer as **Normal non-cacheable** (`MAIR` slot 2 = `0x44`,
-`DESC_FB_PAGE_ATTR`). The compositor's framebuffer traffic is write-dominated
-streaming — pixels are written once and consumed by the GPU — so caching buys
-little while costing a per-line `dc cvac` clean every frame and polluting the
-shared L2 that every process uses. Non-cacheable stores still get write-combined
-into bursts, so they stay fast, and the GPU sees them with no cache maintenance;
-the only cost is a single `dsb sy` before the mailbox flip to make sure the last
-pixels have left the write buffer.
+The option chosen for the caches was option 2 - mapping the framebuffer as **Normal non-cacheable memory** (`MAIR` slot 2 = `0x44`, `DESC_FB_PAGE_ATTR`) Pixels are written once, then read by the GPU.
 
-What the measurements actually show: the dominant effect by far is simply turning
-the caches **on** — the compositor drops ~14x (59176 → ~4100 us/frame) because
-canvas compositing becomes cached. The framebuffer's memory type is a second-order
-effect: Device (4205 us) and Normal non-cacheable (4125 us) land within ~2% of each
-other, because the compositor's cost is dominated by reading the cached canvases,
-not by framebuffer writes. Normal non-cacheable still comes out marginally ahead
-and needs no per-frame cache maintenance, so it remains the better choice — just by
-a smaller margin than the memory-type story alone would suggest.
-| Caches on, framebuffer as device memory |  |  |  |
-| Caches on, your framebuffer choice from Part B (if not device memory) |  |  |  |
+Positives:
+- Write-combined stores burst to RAM, so writes stay fast.
+- The GPU reads the pixels straight from RAM.
+- Skips the per-line `dc cvac` clean every frame.
+- Leaves the shared L2 free for other processes.
+
+Negatives:
+- Needs one `dsb sy` before the mailbox flip.
+
+Caches on vs. off dominates. The most important factor is whether the cahce is on or off, with the memory type being a second-order effect. 
+With caches on, the compositor drops ~14× (59176 → ~4100 µs/frame) once canvas compositing is cached. Framebuffer memory type is second-order —
+Device (4205 µs) and Normal non-cacheable (4125 µs) differ by ~2%, since the cost is reading the cached canvases, not framebuffer writes. Normal non-cacheable edges ahead and skips per-frame cache maintenance.
