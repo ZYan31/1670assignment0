@@ -72,6 +72,25 @@
 #define MBOX_TAG_GET_PITCH 0x00040008      // get bytes per scanline
 #define MBOX_TAG_LAST 0x00000000           // end of the tag list
 
+// V3D / GPU tags (Quest: GPU compositing). Enabling the QPU powers the V3D so
+// its IDENT register reads back; the memory tags hand out GPU-coherent buffers
+// (allocate -> handle, lock -> bus address) for control lists and textures.
+#define MBOX_TAG_ENABLE_QPU     0x00030012  // value: 1 = on; powers up the V3D
+#define MBOX_TAG_ALLOC_MEMORY   0x0003000c  // [size, align, flags] -> [handle]
+#define MBOX_TAG_LOCK_MEMORY    0x0003000d  // [handle] -> [bus address]
+#define MBOX_TAG_UNLOCK_MEMORY  0x0003000e  // [handle] -> [status]
+#define MBOX_TAG_RELEASE_MEMORY 0x0003000f  // [handle] -> [status]
+#define MBOX_TAG_SET_CLOCK_RATE 0x00038002  // [clock id, rate] -> [id, rate]
+
+// Flags for MBOX_TAG_ALLOC_MEMORY. DIRECT|COHERENT gives an uncached alias the
+// GPU and CPU agree on, which is what control lists and textures need.
+#define MEM_FLAG_DIRECT   (1u << 2)   // 0xC..: uncached, bypass L1/L2
+#define MEM_FLAG_COHERENT (1u << 3)
+#define MEM_FLAG_GPU      (MEM_FLAG_DIRECT | MEM_FLAG_COHERENT)
+
+// Clock id for SET_CLOCK_RATE: the V3D core clock.
+#define MBOX_CLOCK_V3D 5
+
 // The address the GPU hands back is a VideoCore *bus* address, whose top two
 // bits are an alias selector that means nothing to an ARM core. Mask them off
 // to get a physical address you can actually dereference.

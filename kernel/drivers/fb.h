@@ -21,7 +21,8 @@ struct fb_info {
  uint32  pitch;    // bytes from the start of one row to the start of the next
  uint32  pitch_w;  // the same thing in units of uint32 (pitch / 4), for convenience
  uint32  depth;    // bits per pixel
- uint32* pixels;   // where to draw. NULL means "no framebuffer"
+ uint32* pixels;   // where to draw (CPU view). NULL means "no framebuffer"
+ uint32  bus_addr; // GPU bus address of the same pixels: what the V3D renders to
 };
 
 struct canvas {

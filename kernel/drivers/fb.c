@@ -89,6 +89,7 @@ int fb_init(void) {
     //       before returning, so that user programs can tell there is no display.
     return 0;   // the GPU said no
   }
+  fb->bus_addr = mbox_buf[28];   // raw GPU bus address, before masking; the V3D renders here
   fb->pixels = (uint32*)KERNEL_PHYS_TO_VIRT(0x3FFFFFFF & mbox_buf[28]); //0x3FFFFFFF is exactly top 2 bits = 0.
   fb->width = FB_WIDTH;
   fb->height = FB_HEIGHT;               // VISIBLE height; the buffer is 2x this tall
