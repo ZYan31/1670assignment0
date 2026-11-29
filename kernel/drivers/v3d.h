@@ -72,4 +72,17 @@ void   v3d_wr(uint32 off, uint32 val);
 // Read V3D_IDENT0. Returns 0x02443356 when the V3D is powered and alive.
 uint32 v3d_ident0(void);
 
+// The IDENT0 value a live VideoCore IV V3D reports ("V3D" + revision nibble).
+#define V3D_IDENT0_MAGIC 0x02443356u
+
+// Power up the V3D (mailbox ENABLE_QPU), read IDENT0, print the verdict over
+// serial. Returns 1 if the V3D is alive (IDENT0 == magic), 0 otherwise. Safe to
+// call under QEMU: it simply reports "not alive" there.
+int v3d_init(void);
+
+// GPU demo entry (kernel/drivers/v3d_demo.c). Built always, entered only when
+// the kernel is compiled with GPU_DEMO=1. Draws evidence to the framebuffer and
+// serial, then loops forever -- it never returns.
+void v3d_demo(void);
+
 #endif  // _DRIVERS_V3D_H

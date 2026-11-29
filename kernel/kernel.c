@@ -17,6 +17,7 @@
 #include "console.h"  
 #include "aarch64.h"
 #include "drivers/fb.h"
+#include "drivers/v3d.h"
 #include "syscall.h"
 #include "vm/mmu_test.h"
 #include "vm/mmu_init.h"
@@ -49,6 +50,9 @@ void kernel_main(void) {
     mmu_init();
     struct fb_info* fb = fb_get();
     (void)fb;
+#ifdef GPU_DEMO
+    v3d_demo();   // GPU_DEMO build: draw V3D evidence + hold; never returns
+#endif
     // Leftover debug fill: paints only one framebuffer half red, so the vsync
     // flip alternated red/white. Disabled; fb_init already clears both halves.
     // for(uint32 y = 0 ; y < fb->height; y++){

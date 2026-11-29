@@ -72,6 +72,15 @@ else
     $(error Invalid VM_ENABLED value: $(VM_ENABLED). Must be 0 or 1)
 endif
 
+# GPU compositing demo (docs/v3d-gpu-design.md). With GPU_DEMO=1 the kernel, once
+# the framebuffer is up, runs the V3D demo (v3d_demo) and holds instead of
+# launching the desktop -- so the grading server captures a steady evidence
+# screen. Default 0: normal boot, the V3D code is built but never entered.
+GPU_DEMO ?= 0
+ifeq ($(GPU_DEMO),1)
+    CFLAGS += -DGPU_DEMO
+endif
+
 
 ASMFLAGS = -g
 
