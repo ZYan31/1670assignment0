@@ -9,8 +9,22 @@ void   v3d_wr(uint32 off, uint32 val) { mmio_write32(V3D(off), val); }
 uint32 v3d_ident0(void) { return v3d_rd(V3D_IDENT0); }
 
 int v3d_init(void) {
+  static volatile uint32 __attribute__((aligned(64))) m[16];
+
+  // Set the V3D core clock to 250 MHz. Reading IDENT works without this, but
+  // actually rendering needs the core clock running.
+  m[0] = 9 * 4;
+  m[1] = MBOX_REQUEST;
+  m[2] = MBOX_TAG_SET_CLOCK_RATE;
+  m[3] = 12;
+  m[4] = 0;
+  m[5] = MBOX_CLOCK_V3D;
+  m[6] = 250 * 1000 * 1000;
+  m[7] = 0;                 // don't skip setting turbo
+  m[8] = MBOX_TAG_LAST;
+  mbox_call(m);
+
   // Enabling the QPU powers the V3D domain, so its registers read back.
-  static volatile uint32 __attribute__((aligned(64))) m[8];
   m[0] = 8 * 4;
   m[1] = MBOX_REQUEST;
   m[2] = MBOX_TAG_ENABLE_QPU;
