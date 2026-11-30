@@ -244,7 +244,7 @@ static int v3d_speedup(uint32 fb_phys, uint32 fb_w, uint32 fb_h) {
 
   printf("v3d: speedup sweep -- %ux%u fb, %ux%u tiles, %u iters/K\r\n",
          fb_w, fb_h, cols, rows, SPEEDUP_ITERS);
-  printf("v3d:   K    CPU us/frame    GPU us/frame    speedup\r\n");
+  printf("v3d:   K   CPU us/frame   GPU us/frame   speedup\r\n");
 
   for (int s = 0; s < NSAMP; s++) {
     uint32 K = g_layers[s];
@@ -280,11 +280,11 @@ static int v3d_speedup(uint32 fb_phys, uint32 fb_w, uint32 fb_h) {
     g_gpu_us[s] = gpu_us;
 
     if (!ok) {
-      printf("v3d: %4u    GPU TIMEOUT (bin/render did not complete)\r\n", K);
+      printf("v3d: %u   GPU TIMEOUT (bin/render did not complete)\r\n", K);
       continue;
     }
     uint32 x100 = gpu_us ? (cpu_us * 100 / gpu_us) : 0;
-    printf("v3d: %4u    %10u      %10u      %u.%02ux\r\n",
+    printf("v3d: %u   %u   %u   %u.%02ux\r\n",
            K, cpu_us, gpu_us, x100 / 100, x100 % 100);
   }
 
