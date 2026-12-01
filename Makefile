@@ -1,4 +1,4 @@
-.PHONY: clean format
+.PHONY: clean format newdisk fsck test-fsck sdcard
 
 HOST_OS = $(shell uname -s)
 HOST_ARCH = $(shell uname -m)
@@ -46,6 +46,28 @@ CFLAGS = -Wall -Wextra -Werror -g -std=gnu2x
 CFLAGS += -nostdlib -nostartfiles -ffreestanding
 # Prevent compiler from using floating point and SIMD registers in kernel code
 CFLAGS += -mgeneral-regs-only
+# Compile atomics (kernel/sleeplock.c) to inline load/store-exclusive
+# instructions, not to calls into libgcc, which we do not link
+CFLAGS += -mno-outline-atomics
+
+# FS_SELFTEST=n runs our file system self-tests of levels 1 to n at boot
+# (see kernel/fs/fs_selftest.h for what each level tests).
+FS_SELFTEST ?= 0
+CFLAGS += -DFS_SELFTEST=$(FS_SELFTEST)
+
+# SD_POLLED=1: the SD card driver polls forever, and never blocks.
+# BLK_CACHE=0: the buffer cache forgets blocks as soon as it can.
+SD_POLLED ?= 0
+BLK_CACHE ?= 1
+CFLAGS += -DSD_POLLED=$(SD_POLLED) -DBLK_CACHE=$(BLK_CACHE)
+
+# PROGRAMS_ON_DISK=1: the build puts your programs into /bin on your file
+# system, instead of embedding them in the kernel image. Set it here, once
+# your kernel loads programs from /bin.
+PROGRAMS_ON_DISK = 0
+ifneq ($(filter-out 0 1,$(PROGRAMS_ON_DISK)),)
+    $(error Invalid PROGRAMS_ON_DISK value: $(PROGRAMS_ON_DISK). Must be 0 or 1)
+endif
 
 # Modify the number of debug prints
 DEBUG_LVL ?= 0
@@ -63,7 +85,7 @@ endif
 # address where it is loaded (kernel/linker.ld). With VM_ENABLED = 1, it is
 # linked at high virtual addresses (kernel/linker-vm.ld), which only work once
 # boot.S has turned on the MMU.
-VM_ENABLED = 0
+VM_ENABLED = 1
 ifeq ($(VM_ENABLED),0)
     KLINKERSCRIPT = kernel/linker.ld
 else ifeq ($(VM_ENABLED),1)
@@ -95,32 +117,40 @@ ULIB = user/lib
 
 # Find all the source files for user code
 USRCS  := $(wildcard $(U)/*.c)
-UELFS  := $(USRCS:.c=.elf)
-UOBJS  := $(patsubst $(U)/%.elf,$(K)/%_kproc.o,$(UELFS))
 
 # Programs we provide as pre-compiled executables (user/prebuilt/*.elf) get
-# embedded into the kernel image just like the ones you compile yourself.
+# embedded into the kernel image (or, with PROGRAMS_ON_DISK=1, go into /bin)
+# just like the ones you compile yourself.
 UPREBUILT := $(wildcard $(U)/prebuilt/*.elf)
-UOBJS     += $(patsubst $(U)/prebuilt/%.elf,$(K)/%_kproc.o,$(UPREBUILT))
 
 ULIBSRCS := $(wildcard $(ULIB)/*.c)
 ULIBOBJS := $(ULIBSRCS:.c=.o)
 UHDRS    := $(wildcard $(U)/*.h) $(wildcard $(ULIB)/*.h)
 
 # Programs that misbehave on purpose (user/diabolical/*.c), which we keep in
-# their own directory but embed just like the others.
+# their own directory but build just like the others.
 UDIABSRCS := $(wildcard $(U)/diabolical/*.c)
 # Their shared header (diab_delay.h): changing it must rebuild them all.
 UDIABHDRS := $(wildcard $(U)/diabolical/*.h)
-UOBJS     += $(patsubst $(U)/diabolical/%.c,$(K)/%_kproc.o,$(UDIABSRCS))
 
-# The names of all the programs above (e.g., user/name.c -> name)
-# Used by gen_user_prog_info.py
-UPROGS := $(patsubst $(K)/%_kproc.o,%,$(UOBJS))
+# The names of all the programs above (e.g., user/name.c -> name). Each is
+# built as user/<name>.elf.
+UPROGS := $(sort $(basename $(notdir $(USRCS) $(UPREBUILT) $(UDIABSRCS))))
+UELFS  := $(UPROGS:%=$(U)/%.elf)
 
 # Find all the source files for kernel code
-KSRCS  := $(wildcard $(K)/*.c $(K)/drivers/*.c $(K)/vm/*.c)
+KSRCS  := $(wildcard $(K)/*.c $(K)/drivers/*.c $(K)/vm/*.c $(K)/fs/*.c)
+
+# With PROGRAMS_ON_DISK=0, the programs are embedded in the kernel image: each
+# ELF file becomes an object file (user/<name>.elf -> kernel/<name>_kproc.o)
+# that is linked into the kernel, and gen_user_prog_info.py generates a table
+# of them (kernel/userprogs.c).
+ifeq ($(PROGRAMS_ON_DISK),0)
+UOBJS  := $(UPROGS:%=$(K)/%_kproc.o)
 KSRCS  := $(sort $(KSRCS) $(K)/userprogs.c)
+else
+UOBJS  :=
+endif
 
 KASM   := $(wildcard $(K)/*.S $(K)/vm/*.S)
 KOBJS  := $(KASM:%.S=%.o) $(KSRCS:%.c=%.o)
@@ -136,7 +166,8 @@ clean:
 	rm -rf $(K)/*.elf
 	find $(K) -name *.o -delete
 	rm -rf $(DEPSDIR)
-	rm -f $(UOBJS)
+	rm -f $(K)/*_kproc.o
+	rm -f $(UELFS)
 	rm -f $(U)/u_klib.h
 	rm -f $(U)/syscalls.S $(U)/syscalls.o
 	rm -f $(ULIBOBJS)
@@ -146,9 +177,10 @@ clean:
 	rm -f procs.gdb
 	rm -f $(BUILDSTAMP)
 	rm -f $(K)/userprogs.h $(K)/userprogs.c
+	rm -f $(SDIMG) sdcard.img
 
 format:
-	find . -name *.[c,h] | xargs clang-format -i
+	find kernel user -name '*.[ch]' | xargs clang-format -i
 
 # Always runs, but only touches $(BUILDSTAMP) when the flags differ from the
 # ones it recorded; otherwise its timestamp, and everything built after it,
@@ -178,6 +210,7 @@ $(K)/%.o: $(K)/%.S $(BUILDSTAMP)
 	mkdir -p $(DEPSDIR)/$(K)/$(*D)
 	$(GCC) $(ASMFLAGS) -MMD -MP -MF $(DEPSDIR)/$(K)/$*.d -c $< -o $@
 
+ifeq ($(PROGRAMS_ON_DISK),0)
 # Generate the table of user programs (kernel/userprogs.c, kernel/userprogs.h)
 $(K)/userprogs.h: FORCE
 	@$(PYTHON) $(U)/gen_user_prog_info.py --header $(K)/userprogs.h --source $(K)/userprogs.c $(UPROGS)
@@ -185,6 +218,7 @@ $(K)/userprogs.c: $(K)/userprogs.h ;
 
 # Make sure userprogs.h exists before compiling any kernel objects
 $(KOBJS): | $(K)/userprogs.h
+endif
 
 kernel8.img: $(KOBJS) $(UOBJS) $(KLINKERSCRIPT)
 	$(LD) -T $(KLINKERSCRIPT) -o $(K)/kernel8.elf $(KOBJS) $(UOBJS)
@@ -260,11 +294,102 @@ $(K)/%_kproc.o: $(U)/%.elf
 	$(STRIP) --strip-unneeded $<
 	$(OBJCOPY) -I binary $< -O elf64-littleaarch64 -B aarch64 $@ --rename-section .data=.elf_executables,alloc,load,readonly,data,contents
 
-procs.gdb: kernel8.img $(U)/gen_user_symbols.py
+# Never delete these as "intermediate" files. Make would, since only
+# pattern rules mention them, and then rebuild them -- and every program,
+# and the SD card image, losing whatever programs wrote to it -- on the
+# next make.
+.SECONDARY: $(ULIBOBJS) $(U)/syscalls.o $(UELFS)
+
+procs.gdb: kernel8.img $(UELFS) $(U)/gen_user_symbols.py
 	$(PYTHON) $(U)/gen_user_symbols.py -t $(TOOLPREFIX) -o $@ kernel/kernel8.elf $(OBJDIR) $(UPROGS)
 
 $(OBJDIR):
 	mkdir -p $@
+
+###################
+# SD card image (Project 6)
+###################
+
+# The SD card image (see "The Disk Image and Its Tools" in the OS
+# conventions). QEMU writes to it, so whatever your OS writes to the SD card
+# stays there until the image is rebuilt -- which happens whenever anything
+# that goes into it changes, and with `make newdisk` (or `make clean`).
+#
+# Partition 1 (FAT): a copy of disk/fat/, made by tools/mkdisk.py.
+# Partition 2 (your file system): made by your tools/mkfs.py, from a
+# staging directory, obj/root/, that holds a copy of disk/root/, the files
+# that our self-tests read (tools/selftest_files.py), and, with
+# PROGRAMS_ON_DISK=1, the programs, as /bin/<name>. Until you write
+# tools/mkfs.py, partition 2 stays blank.
+SDIMG = sd.img
+FATFILES := $(shell find disk/fat -type f 2>/dev/null)
+ROOTFILES := $(shell find disk/root -type f 2>/dev/null)
+STAGE = $(OBJDIR)/root
+PART2 = $(OBJDIR)/part2.img
+PART2_BYTES := $(shell $(PYTHON) tools/mkdisk.py --part2-size)
+ifeq ($(PROGRAMS_ON_DISK),1)
+    PART2_PROGRAMS = $(UELFS)
+endif
+
+all: $(SDIMG)
+
+$(PART2): tools/mkfs.py tools/selftest_files.py tools/mkdisk.py $(ROOTFILES) $(PART2_PROGRAMS) | $(OBJDIR)
+	rm -rf $(STAGE)
+	mkdir -p $(STAGE)
+	cp -R disk/root/. $(STAGE)/
+	$(PYTHON) tools/selftest_files.py $(STAGE)/selftest
+ifeq ($(PROGRAMS_ON_DISK),1)
+	mkdir -p $(STAGE)/bin
+	$(foreach p,$(UPROGS),cp $(U)/$(p).elf $(STAGE)/bin/$(p);)
+endif
+	@if [ -s tools/mkfs.py ]; then \
+	    echo "$(PYTHON) tools/mkfs.py $@ --size $(PART2_BYTES) --root $(STAGE)"; \
+	    $(PYTHON) tools/mkfs.py $@ --size $(PART2_BYTES) --root $(STAGE); \
+	else \
+	    echo "* tools/mkfs.py is empty: partition 2 stays blank"; \
+	    $(PYTHON) -c "open('$@', 'wb').truncate($(PART2_BYTES))"; \
+	fi
+
+$(SDIMG): tools/mkdisk.py $(FATFILES) $(PART2)
+	$(PYTHON) tools/mkdisk.py -o $@ --fat-dir disk/fat --part2 $(PART2)
+
+# Throw away the SD card image, with whatever your OS wrote to it, and make
+# a fresh one.
+newdisk:
+	rm -f $(SDIMG) $(PART2)
+	$(MAKE) $(SDIMG)
+
+# Check your file system on the SD card image (after QEMU has exited).
+fsck: | $(OBJDIR)
+	@test -f $(SDIMG) || (echo "There is no $(SDIMG) yet: run make first." && false)
+	@test -s tools/fsck.py || (echo "tools/fsck.py is empty." && false)
+	$(PYTHON) tools/mkdisk.py --extract-part2 $(SDIMG) -o $(OBJDIR)/part2-check.img
+	$(PYTHON) tools/fsck.py $(OBJDIR)/part2-check.img
+
+# A complete image of a microSD card for a real Raspberry Pi: partition 1
+# gets the Pi's boot files (disk/boot/), the files in disk/fat/, and
+# kernel8.img; partition 2 gets your file system. Write it to a card with the
+# Raspberry Pi Imager ("Use custom"). See "The Disk Image and Its Tools" in
+# the OS conventions.
+SDCARD = sdcard.img
+BOOTFILES := $(shell find disk/boot -type f 2>/dev/null)
+
+sdcard: $(SDCARD)
+
+$(SDCARD): kernel8.img tools/mkdisk.py $(BOOTFILES) $(FATFILES) $(PART2) | $(OBJDIR)
+	@test -f disk/boot/start.elf || (echo "disk/boot/ has no Raspberry Pi boot files yet: see disk/boot/README.txt." && false)
+	rm -rf $(OBJDIR)/card-fat
+	mkdir -p $(OBJDIR)/card-fat
+	cp -R disk/boot/. $(OBJDIR)/card-fat/
+	rm -f $(OBJDIR)/card-fat/README.txt  # (before disk/fat/readme.txt arrives)
+	cp -R disk/fat/. $(OBJDIR)/card-fat/
+	cp kernel8.img $(OBJDIR)/card-fat/
+	$(PYTHON) tools/mkdisk.py -o $@ --fat-dir $(OBJDIR)/card-fat --part2 $(PART2)
+
+# Check that your checker catches damage.
+test-fsck:
+	@test -s tools/test_fsck.py || (echo "tools/test_fsck.py is empty." && false)
+	$(PYTHON) tools/test_fsck.py
 
 ###################
 # QEMU

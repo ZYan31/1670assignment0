@@ -364,7 +364,10 @@ def boot_entries(kernel_elf):
     array = next((a for a in BOOT_ARRAYS if a in arrays), None)
     if array is None:
         return None, []
-    if not blob_syms:
+    # Since Project 6, programs live in the file system, not in the kernel
+    # image, so there are no embedded images to find: boot_programs names
+    # them, and their ELF files are in user_elf_dir.
+    if not blob_syms and array != "boot_programs":
         print(
             f"warning: no _binary_user_*_elf_start symbols found in {kernel_elf}",
             file=sys.stderr,
@@ -383,7 +386,9 @@ def boot_entries(kernel_elf):
         if array == "boot_programs":
             # A program name, as init() passes it to find_program().
             name = read_c_string(kernel_elf, ptr, segments)
-            if name is None or elf_name_to_symbol(name) not in blob_syms.values():
+            if name is None or (
+                blob_syms and elf_name_to_symbol(name) not in blob_syms.values()
+            ):
                 print(
                     f"warning: boot_programs[{pid}] = 0x{ptr:x} does not name "
                     f"an embedded program",
