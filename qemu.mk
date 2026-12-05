@@ -6,6 +6,8 @@ QEMU_OPTS += -bios kernel8.img
 # QEMU needs this because it doesn't run the armstub bootloader, but instead
 # bakes its functionality into the machine simulation.
 QEMU_OPTS += -device loader,addr=0x0,data=0x14020000,data-len=4,cpu-num=0
+# The SD card (Project 6). QEMU connects it to the EMMC controller.
+QEMU_OPTS += -drive file=$(SDIMG),if=sd,format=raw
 
 # Default options
 GDBPORT ?= 1234
@@ -54,21 +56,21 @@ GDB_BANNER = printf '%s\n' \
 
 
 # Default QEMU target:  disable display mode and run directly in terminal
-qemu: kernel8.img procs.gdb
+qemu: kernel8.img procs.gdb $(SDIMG)
 	@$(if $(GDB_MODE),$(GDB_BANNER))
 	$(QEMU) $(QEMU_OPTS) $(QEMU_OPTS_SERIAL) -nographic
 
-qemu-verbose: kernel8.img procs.gdb
+qemu-verbose: kernel8.img procs.gdb $(SDIMG)
 	$(QEMU) $(QEMU_OPTS) $(QEMU_OPTS_SERIAL) -nographic $(QEMU_OPTS_VERBOSE)
 
 # Run with the framebuffer display enabled.
 # This opens a display window showing the framebuffer
 # Serial output still goes to stdio
-qemu-fb: kernel8.img procs.gdb
+qemu-fb: kernel8.img procs.gdb $(SDIMG)
 	@$(if $(GDB_MODE),$(GDB_BANNER))
 	$(QEMU) $(QEMU_OPTS) $(QEMU_OPTS_FB) $(QEMU_OPTS_SERIAL)
 
-qemu-ws: kernel8.img procs.gdb
+qemu-ws: kernel8.img procs.gdb $(SDIMG)
 ifeq ($(CONSOLE),ws)
 	@echo "***************************************************************"
 	@echo "** Starting websocket connections; launch web view to start VM"
